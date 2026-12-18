@@ -192,7 +192,10 @@ struct SceneDesktop {
     var windows: [DesktopWindow]
     let unreadable: [String]
 
-    init(targetBundles: Set<String> = [], includeVisible: Bool = true, onlyPID: Set<Int32>? = nil) {
+    init(
+        targetBundles: Set<String> = [], includeVisible: Bool = true, onlyPID: Set<Int32>? = nil,
+        excluding: Set<String> = []
+    ) {
         let displays = SceneDisplay.current()
         self.displays = displays
         let rows =
@@ -216,7 +219,7 @@ struct SceneDesktop {
         for app in NSWorkspace.shared.runningApplications {
             let pid = app.processIdentifier
             guard app.activationPolicy == .regular, pid != ProcessInfo.processInfo.processIdentifier,
-                let bundle = app.bundleIdentifier, !bundle.isEmpty,
+                let bundle = app.bundleIdentifier, !bundle.isEmpty, !excluding.contains(bundle),
                 onlyPID?.contains(pid) != false
             else { continue }
             let target = targetBundles.contains(bundle) || onlyPID != nil

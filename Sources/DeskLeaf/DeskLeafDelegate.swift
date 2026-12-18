@@ -18,7 +18,7 @@ final class DeskLeafDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         if ProcessInfo.processInfo.arguments.contains("--doctor") {
             print(
-                "DeskLeaf \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") | accessibility=\(MacDesktop.permitted) | background=\(MacDesktop.background)"
+                "DeskLeaf \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") | accessibility=\(MacDesktop.permitted) | spaces=\(MacDesktop.canReadSpaces) | background=\(MacDesktop.background)"
             )
             exit(0)
         }

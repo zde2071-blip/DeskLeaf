@@ -142,14 +142,17 @@ package final class SceneSession: ObservableObject {
         var state = catalog
         let pins = state.pinned.union(keeping)
         let target = (reset ? page.initial : page.latest).windows.filter { !pins.contains($0.app) }
-        let inventory = try await driver.inventory(state, lookingFor: Set(target.map(\.app)))
+        var scanSettings = state
+        scanSettings.pins += keeping.subtracting(state.pinned).map { Pin(app: $0, name: $0) }
+        let inventory = try await driver.inventory(scanSettings, lookingFor: Set(target.map(\.app)))
         let outgoing = capture(inventory, excluding: pins)
         if state.active != id {
             try remember(Snapshot(outgoing.windows.filter { !uncommitted.contains($0.key) }), in: &state)
         }
         let originallyVisible = Set(inventory.visible.map(\.key))
 
-        let reserved = Set(state.pages.filter { $0.id != id }.flatMap { $0.latest.windows.map(\.key) })
+        // Reserve previous ownership only. A newly reopened document may already be on the desktop.
+        let reserved = Set(catalog.pages.filter { $0.id != id }.flatMap { $0.latest.windows.map(\.key) })
         let decisions = WindowMatching.resolve(target, in: inventory.all, reserved: reserved)
         let uncertain = target.indices.filter { decisions[$0] == .uncertain }.map { target[$0].name }
         guard uncertain.isEmpty else { throw cannotRestore(uncertain) }

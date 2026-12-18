@@ -15,7 +15,6 @@ package enum WindowMatching {
                 guard exact else { return false }
                 if saved.pages.isEmpty || current.pages.isEmpty { return saved.title == current.title }
                 return saved.pages == current.pages
-                    || (saved.title == current.title && !Set(saved.pages).isDisjoint(with: current.pages))
             }
             // An overlapping tab, even the active one, cannot identify a project's window.
             return saved.pages == current.pages

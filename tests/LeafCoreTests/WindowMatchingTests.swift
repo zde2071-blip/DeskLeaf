@@ -34,3 +34,10 @@ private func browser(_ id: UInt32, _ urls: [String]) -> WindowRecord {
     hidden.title = saved.title
     #expect(WindowMatching.resolve([saved], in: [hidden]) == [.use(saved.key)])
 }
+
+@Test func aPartialTabReadCannotOverrideAConflictingTabSet() {
+    let saved = browser(30, ["https://example.org/a", "https://example.org/common"])
+    var other = browser(30, ["https://example.org/b", "https://example.org/common"])
+    other.incomplete = true
+    #expect(WindowMatching.resolve([saved], in: [other]) == [.uncertain])
+}

@@ -8,6 +8,7 @@ package final class MacDesktop: DesktopDriver {
     private var displays: [SceneDisplay] = []
     private var evidence: [WindowID: BrowserCapture.TabEvidence] = [:]
     package static var permitted: Bool { AXIsProcessTrusted() }
+    package static var canReadSpaces: Bool { !WindowSpaces.activeDisplaySpaces().isEmpty }
     package static var background: Bool {
         ProcessInfo.processInfo.environment["ORCA_BACKGROUND_LAUNCH"] == "1"
     }
@@ -47,7 +48,7 @@ package final class MacDesktop: DesktopDriver {
 
     package func inventory(_ settings: Catalog, lookingFor: Set<String>) async throws -> Inventory {
         try requireDesktop()
-        var scan = SceneDesktop(targetBundles: lookingFor)
+        var scan = SceneDesktop(targetBundles: lookingFor, excluding: settings.pinned)
         guard scan.displays.contains(where: { $0.space?.isUserSpace == true }) else {
             throw LeafFailure(text("请退出系统全屏，再切换场景。", "Leave full screen before switching scenes."))
         }

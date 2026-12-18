@@ -154,3 +154,18 @@ private func example(_ test: (SceneSession, Desktop, URL) async throws -> Void) 
         #expect(desktop.visible == [item(1), item(2)])
     }
 }
+
+@Test @MainActor func manuallyReopenedDocumentIsReusedBeforeSavingTheDeparture() async throws {
+    try await example { session, desktop, _ in
+        let study = try #require(session.catalog.active)
+        try await session.create(name: "Design", symbol: "leaf", group: "", digit: nil, blank: true)
+        desktop.other.removeAll()
+        var manual = item(1)
+        manual.key = WindowID(pid: 999, launch: 2000, number: 33)
+        desktop.visible = [manual, item(2)]
+        try await session.activate(study)
+        #expect(desktop.visible == [manual])
+        #expect(desktop.other == [item(2)])
+        #expect(session.catalog.current?.initial.windows == [item(1)])
+    }
+}
