@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleDisplayName</key><string>DeskLeaf</string>
+    <key>CFBundleExecutable</key><string>DeskLeaf</string>
+    <key>CFBundleIconFile</key><string>DeskLeaf.icns</string>
+    <key>CFBundleIdentifier</key><string>io.github.zde2071-blip.DeskLeaf</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleName</key><string>DeskLeaf</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+    <key>LSUIElement</key><true/>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSAccessibilityUsageDescription</key>
+    <string>DeskLeaf uses Accessibility to identify, minimize and position the windows in your scenes.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>DeskLeaf reads browser tabs to restore your scenes. You can turn tab capture off in Settings.</string>
+    <key>NSHumanReadableCopyright</key><string>© 2026 DeskLeaf contributors. MIT license.</string>
+</dict>
+</plist>

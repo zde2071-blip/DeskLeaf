@@ -1,0 +1,32 @@
+name: macOS
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Test and package
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      ORCA_BACKGROUND_LAUNCH: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Tool versions
+        run: |
+          swift --version
+          node --version
+          python3 --version
+      - name: Test isolated scenes and render both languages
+        run: scripts/check.sh
+      - name: Build Apple silicon and Intel applications
+        run: scripts/build.sh
+      - name: Verify extracted archives
+        run: scripts/verify-release.sh

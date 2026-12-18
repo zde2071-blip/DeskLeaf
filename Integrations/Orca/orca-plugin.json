@@ -1,0 +1,21 @@
+{
+  "manifestVersion": 2,
+  "id": "deskleaf",
+  "name": "DeskLeaf · 一页",
+  "description": "Link a local DeskLeaf scene to an Orca workspace on macOS.",
+  "version": "0.1.0",
+  "execution": "trusted-worker",
+  "engines": { "orca": ">=1.4.272" },
+  "pluginApi": 1,
+  "main": "main.mjs",
+  "contributes": {
+    "panels": [
+      { "id": "deskleaf", "title": "DeskLeaf", "icon": "layers", "entry": "panel.tsx", "ui": "components" }
+    ],
+    "commands": [
+      { "id": "restore", "title": "DeskLeaf · Restore linked scene / 恢复关联场景", "when": "workspace" }
+    ],
+    "events": [{ "on": "workspace.changed" }]
+  },
+  "capabilities": [{ "kind": "workspace:read" }, { "kind": "storage:own" }]
+}
