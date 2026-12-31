@@ -4,11 +4,9 @@ import LeafMac
 
 enum Detail: Equatable {
     case scenes
-    case edit(UUID?)
     case settings
     case pins
-    case saved
-    case remove(UUID)
+    case confirm(CenterPrompt)
 }
 
 @MainActor
@@ -24,7 +22,14 @@ final class PanelModel: ObservableObject {
     let wide: Bool
     let session: SceneSession
     var close: () -> Void = {}
-    var showSettings: () -> Void = {}
+    var canSwitch: () -> Bool = { true }
+    var overview: () -> Void = {}
+    var manage: (CenterRoute) -> Void = { _ in }
+    var panelWidth: CGFloat { wide && route == .scenes ? min(820, availableWidth) : 396 }
+    var columns: Int { panelWidth >= 715 ? 3 : 2 }
+    var firstUse: Bool { session.catalog.pages.isEmpty && session.catalog.desktop == nil }
+    var availableHeight: CGFloat = 720
+    var availableWidth: CGFloat = 1100
     var terminate: () -> Void = {}
     var testMode = false
 
@@ -32,7 +37,7 @@ final class PanelModel: ObservableObject {
         self.session = session
         self.wide = wide
         granted = MacDesktop.permitted
-        selection = session.catalog.pages.first { $0.id != session.catalog.active }?.id ?? session.catalog.active
+        selection = session.catalog.recent.first { $0.id != session.catalog.active }?.id ?? Catalog.desktopID
     }
 
     var sections: [(String, [Page])] {
@@ -41,22 +46,33 @@ final class PanelModel: ObservableObject {
         return state.groups.compactMap { group in
             let list = state.pages.filter {
                 $0.group == group
-                    && (needle.isEmpty || $0.name.localizedCaseInsensitiveContains(needle)
-                        || group.localizedCaseInsensitiveContains(needle)
-                        || $0.latest.windows.contains { $0.name.localizedCaseInsensitiveContains(needle) })
+                    && $0.matches(needle)
             }
             if list.isEmpty { return nil }
             return (group, collapsed.contains(group) && needle.isEmpty ? [] : list)
         }
     }
 
-    var results: [Page] { sections.flatMap { $0.1 } }
+    var results: [Page] {
+        guard !firstUse else { return [] }
+        let desktop = session.catalog.desktopPage
+        return (desktop.matches(query) ? [desktop] : []) + sections.flatMap { $0.1 }
+    }
 
     func select(_ step: Int) {
         let list = results
         guard !list.isEmpty else { selection = nil; return }
         let position = list.firstIndex { $0.id == selection } ?? (step > 0 ? -1 : 0)
         selection = list[(position + step + list.count) % list.count].id
+    }
+
+    func selectVertically(_ direction: Int) {
+        let list = results
+        guard wide, query.isEmpty, list.count > columns, let index = list.firstIndex(where: { $0.id == selection })
+        else { select(direction); return }
+        let rows = (list.count + columns - 1) / columns
+        let row = (index / columns + direction + rows) % rows
+        selection = list[min(row * columns + index % columns, list.count - 1)].id
     }
 
     func navigate(_ destination: Detail) {
@@ -71,7 +87,8 @@ final class PanelModel: ObservableObject {
 
     func back() {
         switch route {
-        case .scenes: close()
+        case .scenes:
+            if query.isEmpty { close() } else { query = "" }
         case .pins: navigate(.settings)
         default: navigate(.scenes)
         }
@@ -87,15 +104,43 @@ final class PanelModel: ObservableObject {
         problem = nil
         hint = nil
         Task { @MainActor in
-            do { try await operation() } catch { problem = error.localizedDescription }
+            do { try await operation() } catch {
+                problem = error.localizedDescription
+                session.inform(error.localizedDescription)
+            }
         }
     }
 
     func activate(_ id: UUID, reset: Bool = false) {
+        guard !session.busy, canSwitch() else { close(); return }
         perform { [self] in
             try await session.activate(id, reset: reset)
             selection = id
             if session.notice == nil { close() } else { navigate(.scenes) }
+        }
+    }
+
+    func confirm(_ prompt: CenterPrompt) {
+        switch prompt {
+        case .restore(let page):
+            activate(page.id, reset: true)
+        case .update(let page):
+            guard canSwitch() else { close(); return }
+            perform { [self] in
+                guard session.catalog.active == page.id else {
+                    throw LeafFailure(text("请重新选择当前场景。", "Select the active scene again."))
+                }
+                try await session.saveInitial()
+                navigate(.scenes)
+                hint = text("初始状态已更新", "Starting layout updated")
+            }
+        case .delete(let page):
+            guard canSwitch() else { close(); return }
+            run {
+                try session.delete(page.id)
+                navigate(.scenes)
+            }
+        default: break
         }
     }
 }

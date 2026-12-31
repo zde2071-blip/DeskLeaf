@@ -3,7 +3,7 @@ import Darwin
 import LeafCore
 
 let usage = """
-    Usage: deskleafctl list | current | status | picker | switch <name-or-uuid> [--from-orca]
+    Usage: deskleafctl list | current | status | picker | manage | desktop | switch <name-or-uuid> [--from-orca]
     Run DeskLeaf.app before using status, picker or switch.
     """
 
@@ -31,13 +31,22 @@ func run(_ arguments: [String]) throws {
     } else {
         root = LibraryFile.defaultFolder
     }
+    if action == TabSleep.origin {
+        try TabSleepHost.run(root: root)
+        return
+    }
     let library = LibraryFile(folder: root)
     let state = try library.load()
     if ["list", "current"].contains(action), arguments.count == 1 {
         let items = state.pages.map {
             Summary(id: $0.id, name: $0.name, group: $0.group, current: $0.id == state.active)
         }
-        try output(action == "list" ? items : items.filter(\.current))
+        if action == "current" && state.onDesktop {
+            let page = state.desktopPage
+            try output([Summary(id: page.id, name: page.name, group: "", current: true)])
+        } else {
+            try output(action == "list" ? items : items.filter(\.current))
+        }
         return
     }
 
@@ -51,6 +60,8 @@ func run(_ arguments: [String]) throws {
         else { throw LeafFailure("Scene not found.") }
         command = SceneCommand(action: .activate, scene: page.id, fromOrca: arguments.count == 3)
     case "picker" where arguments.count == 1: command = SceneCommand(action: .picker)
+    case "manage" where arguments.count == 1: command = SceneCommand(action: .manage)
+    case "desktop" where arguments.count == 1: command = SceneCommand(action: .activate, scene: Catalog.desktopID)
     case "status" where arguments.count == 1: command = SceneCommand(action: .status)
     default: throw LeafFailure(usage)
     }

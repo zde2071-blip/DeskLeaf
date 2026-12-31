@@ -40,8 +40,9 @@ package final class LibraryFile {
     package func load() throws -> Catalog {
         try Self.secureDirectory(folder)
         let raw = try bytes()
-        let state = try raw.map { try JSONDecoder().decode(Catalog.self, from: $0) } ?? Catalog()
+        var state = try raw.map { try JSONDecoder().decode(Catalog.self, from: $0) } ?? Catalog()
         try state.validate()
+        state.upgrade()
         revision = raw
         loaded = true
         return state
@@ -64,6 +65,12 @@ package final class LibraryFile {
         }
         guard data != revision else { return }
         if let previous = revision {
+            let legacy = folder.appendingPathComponent("library.v1.json")
+            if !FileManager.default.fileExists(atPath: legacy.path),
+                try JSONDecoder().decode(Catalog.self, from: previous).version == 1
+            {
+                try Self.privateWrite(previous, to: legacy)
+            }
             try Self.privateWrite(previous, to: folder.appendingPathComponent("library.previous.json"))
         }
         try Self.privateWrite(data, to: url)

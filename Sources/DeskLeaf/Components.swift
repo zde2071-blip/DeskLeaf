@@ -87,12 +87,7 @@ struct AppStrip: View {
         }
         HStack(spacing: -3) {
             ForEach(Array(ids.prefix(4)), id: \.self) { id in
-                if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-                        .resizable().frame(width: 21, height: 21)
-                } else {
-                    Image(systemName: "app").frame(width: 21, height: 21).foregroundStyle(.secondary)
-                }
+                AppIcon(app: id, size: 21)
             }
             if ids.count > 4 {
                 Text("+\(ids.count - 4)").font(.caption).foregroundStyle(.secondary).padding(.leading, 6)

@@ -24,12 +24,14 @@ final class ScenePanel: NSObject, NSWindowDelegate {
     private var current: PanelModel?
 
     var visible: Bool { panel?.isVisible == true }
+    var wide: Bool { current?.wide == true }
 
-    func dismiss() {
+    func dismiss(ifCurrent model: PanelModel? = nil) {
+        if let model, current !== model { return }
+        panel?.delegate = nil
         panel?.orderOut(nil)
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
-        panel?.delegate = nil
         panel = nil
         current = nil
     }
@@ -51,6 +53,8 @@ final class ScenePanel: NSObject, NSWindowDelegate {
         } else {
             origin = CGPoint(x: display.midX, y: display.midY)
         }
+        model.availableWidth = display.width - 24
+        model.availableHeight = display.height - 20
         let popup = SwitchPanel(
             contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: false)
@@ -82,14 +86,21 @@ final class ScenePanel: NSObject, NSWindowDelegate {
         popup.contentView = host
         resize(to: host.fittingSize.height)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak model] event in
-            guard let model, let self, self.panel?.isKeyWindow == true else { return event }
+            guard let model, let self, self.current === model, self.panel?.isKeyWindow == true,
+                event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+            else { return event }
+            if let editor = self.panel?.firstResponder as? NSTextView, editor.hasMarkedText() { return event }
             if event.keyCode == 53 { model.back(); return nil }
-            guard model.route == .scenes, !model.session.busy else { return event }
+            guard model.route == .scenes, !model.session.busy, !model.firstUse else { return event }
             switch event.keyCode {
-            case 125: model.select(1)
-            case 126: model.select(-1)
+            case 123 where model.wide && model.query.isEmpty: model.select(-1)
+            case 124 where model.wide && model.query.isEmpty: model.select(1)
+            case 125: model.selectVertically(1)
+            case 126: model.selectVertically(-1)
             case 36, 76:
-                guard let id = model.selection, model.results.contains(where: { $0.id == id }) else { return event }
+                guard !event.isARepeat, let id = model.selection,
+                    model.results.contains(where: { $0.id == id })
+                else { return event }
                 model.activate(id)
             default: return event
             }
@@ -100,7 +111,7 @@ final class ScenePanel: NSObject, NSWindowDelegate {
 
     private func resize(to height: CGFloat) {
         guard let current, let panel, height.isFinite, height > 0 else { return }
-        let width: CGFloat = current.wide ? 554 : 396
+        let width = current.panelWidth
         let x = min(display.maxX - width - 6, max(display.minX + 6, origin.x - width / 2))
         let y = min(display.maxY - height - 4, max(display.minY + 4, origin.y - height * (current.wide ? 0.5 : 1)))
         let frame = CGRect(x: x.rounded(), y: y.rounded(), width: width, height: ceil(height))

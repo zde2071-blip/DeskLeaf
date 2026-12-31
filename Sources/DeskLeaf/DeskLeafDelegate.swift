@@ -8,6 +8,7 @@ import LeafMac
 final class DeskLeafDelegate: NSObject, NSApplicationDelegate {
     private var status: NSStatusItem?
     private let panel = ScenePanel()
+    private let center = CenterWindow()
     private var session: SceneSession?
     private var receiver: CommandReceiver?
     private var hotkeys: Hotkeys?
@@ -49,7 +50,10 @@ final class DeskLeafDelegate: NSObject, NSApplicationDelegate {
             session.$catalog.sink { [weak self] state in
                 guard let self else { return }
                 self.conflicts = self.hotkeys?.refresh(state) ?? []
-                self.status?.button?.toolTip = state.current.map { "DeskLeaf · " + $0.name } ?? "DeskLeaf"
+                self.status?.button?.toolTip =
+                    "DeskLeaf · "
+                    + (state.current?.name
+                        ?? (state.onDesktop ? state.desktopPage.name : text("显示全部窗口", "All windows")))
             }.store(in: &subscriptions)
             session.$notice.sink { [weak self] notice in
                 self?.status?.button?.image = NSImage(
@@ -84,17 +88,36 @@ final class DeskLeafDelegate: NSObject, NSApplicationDelegate {
     @objc private func revealData() { NSWorkspace.shared.open(LibraryFile.defaultFolder) }
 
     private func toggle(wide: Bool) {
-        if panel.visible { panel.dismiss(); return }
+        if panel.visible && panel.wide == wide { panel.dismiss(); return }
         guard let session else { return }
         let model = PanelModel(session, wide: wide)
         model.conflicts = conflicts
-        model.close = { [weak self] in self?.panel.dismiss() }
+        model.manage = { [weak self] route in
+            self?.panel.dismiss()
+            self?.manage(route)
+        }
+        model.overview = { [weak self] in self?.toggle(wide: true) }
+        model.canSwitch = { [weak self] in self?.center.canSwitch() ?? false }
+        model.close = { [weak self, weak model] in
+            if let model { self?.panel.dismiss(ifCurrent: model) }
+        }
         model.terminate = { NSApp.terminate(nil) }
         panel.present(model, anchor: status?.button)
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !MacDesktop.background else { return false }
+        manage(.library)
+        return true
+    }
+
+    private func manage(_ route: CenterRoute) {
+        guard let session else { return }
+        center.present(session, route: route)
+    }
+
     private func switchDirectly(_ id: UUID) {
-        guard let session, !session.busy else { return }
+        guard let session, !session.busy, center.canSwitch() else { return }
         panel.dismiss()
         Task { @MainActor in
             do { try await session.activate(id) } catch { session.inform(error.localizedDescription) }
@@ -107,8 +130,12 @@ final class DeskLeafDelegate: NSObject, NSApplicationDelegate {
         switch command.action {
         case .status: return "ready; accessibility=\(MacDesktop.permitted)"
         case .picker: toggle(wide: true); return "picker"
+        case .manage: manage(.library); return "manage"
         case .activate:
             guard let id = command.scene else { throw LeafFailure("Missing scene ID.") }
+            guard !session.busy, center.canSwitch(interactive: false) else {
+                throw LeafFailure("Finish the current operation in DeskLeaf.")
+            }
             let keep: Set<String> =
                 command.fromOrca
                 ? Set(
@@ -131,6 +158,10 @@ final class DeskLeafDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if session?.busy == true { return .terminateCancel }
+        if center.confirmQuitIfNeeded() {
+            panel.dismiss()
+            return .terminateCancel
+        }
         return .terminateNow
     }
 }

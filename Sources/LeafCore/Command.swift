@@ -1,7 +1,7 @@
 import Foundation
 
 package struct SceneCommand: Codable {
-    package enum Action: String, Codable { case activate, picker, status }
+    package enum Action: String, Codable { case activate, picker, status, manage }
     package let action: Action
     package let scene: UUID?
     package let fromOrca: Bool

@@ -30,16 +30,15 @@ struct LeafPanel: View {
             }
             Group {
                 switch model.route {
-                case .scenes: sceneList
-                case .edit(let id):
-                    PageEditor(
-                        model: model, session: session,
-                        page: session.catalog.pages.first(where: { $0.id == id })
-                    ).id(id)
+                case .scenes:
+                    if model.wide && !model.firstUse {
+                        SceneOverview(model: model, session: session)
+                    } else {
+                        sceneList
+                    }
                 case .settings: Preferences(model: model, session: session)
                 case .pins: PinnedApps(model: model, session: session)
-                case .saved: overwriteInitial
-                case .remove(let id): deletePage(id)
+                case .confirm(let prompt): confirmation(prompt)
                 }
             }
             .disabled(session.busy)
@@ -55,7 +54,7 @@ struct LeafPanel: View {
                 footer.padding(.horizontal, 16).frame(height: 46)
             }
         }
-        .frame(width: model.wide ? 554 : 396)
+        .frame(width: model.panelWidth)
         .background(LeafPalette.surface)
         .tint(.primary)
         .onExitCommand { model.back() }
@@ -66,18 +65,27 @@ struct LeafPanel: View {
             if model.route == .scenes {
                 Wordmark()
                 Spacer()
-                if !model.wide { Keycap(Hotkeys.labels[session.catalog.shortcut]) }
-                SmallAction("plus", text("新建场景", "New scene")) { model.navigate(.edit(nil)) }
+                if !model.wide {
+                    Button {
+                        model.overview()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "square.grid.2x2")
+                            Keycap(Hotkeys.labels[session.catalog.shortcut])
+                        }
+                    }.buttonStyle(.plain).help(text("场景总览", "Scene overview"))
+                }
+                if model.wide {
+                    SmallAction("sidebar.left", text("管理场景", "Manage scenes")) { model.manage(.library) }
+                }
+                SmallAction("plus", text("新建场景", "New scene")) { model.manage(.edit(nil)) }
                     .keyboardShortcut("n", modifiers: .command)
-                SmallAction("gearshape", text("设置", "Settings")) { model.navigate(.settings) }
+                SmallAction("gearshape", text("设置", "Settings")) { model.manage(.settings) }
                     .keyboardShortcut(",", modifiers: .command)
             } else {
                 SmallAction("chevron.left", text("返回", "Back")) { model.back() }
                 Text(routeTitle).font(.headline)
                 Spacer()
-                if case .edit(let id?) = model.route {
-                    SmallAction("trash", text("删除场景", "Delete scene")) { model.navigate(.remove(id)) }
-                }
             }
         }.disabled(session.busy)
     }
@@ -85,11 +93,9 @@ struct LeafPanel: View {
     var routeTitle: String {
         switch model.route {
         case .scenes: return "DeskLeaf"
-        case .edit(let id): return id == nil ? text("新建场景", "New scene") : text("编辑场景", "Edit scene")
         case .settings: return text("设置", "Settings")
         case .pins: return text("始终显示", "Always visible")
-        case .saved: return text("更新初始状态", "Update starting layout")
-        case .remove: return text("删除场景", "Delete scene")
+        case .confirm(let prompt): return prompt.action
         }
     }
 
@@ -110,17 +116,17 @@ struct LeafPanel: View {
             }.padding(.horizontal, 16).padding(.vertical, 12)
             Divider()
         }
-        if session.catalog.pages.isEmpty {
+        if model.firstUse {
             VStack(spacing: 12) {
                 Image(systemName: "macwindow.on.rectangle").font(.largeTitle).foregroundStyle(.secondary)
                 Text(text("把眼前的桌面存成一页", "Save your first scene")).font(.title3.weight(.semibold))
                 Text(text("先摆好窗口，切回来时就能接着做。", "Arrange your windows, then pick up where you left off."))
                     .foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button(text("新建场景", "New scene")) { model.navigate(.edit(nil)) }
-                    .buttonStyle(TonedButton()).padding(.top, 5)
+                Button(text("新建场景", "New scene")) { model.manage(.edit(nil)) }
+                    .buttonStyle(TonedButton()).keyboardShortcut(.defaultAction).padding(.top, 5)
             }.frame(maxWidth: .infinity).padding(28)
         } else {
-            if model.wide || session.catalog.pages.count > 6 {
+            if session.catalog.pages.count > 6 {
                 HStack(spacing: 9) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField(text("搜索场景、分组或应用", "Find a scene, group or app"), text: $model.query)
@@ -133,19 +139,26 @@ struct LeafPanel: View {
                             model.select(1); return .handled
                         }
                         .onChange(of: model.query) { _, _ in model.selection = model.results.first?.id }
-                        .onAppear { if model.wide { searching = true } }
+                        .onAppear { searching = true }
                     if !model.query.isEmpty {
                         SmallAction("xmark.circle.fill", text("清除搜索", "Clear search")) { model.query = "" }
                     }
                 }.leafField().padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 4)
             }
             let sections = model.sections
-            if sections.isEmpty {
+            if model.results.isEmpty {
                 Text(text("没有匹配的场景", "No matching scenes")).foregroundStyle(.secondary).frame(height: 120)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 2) {
+                            if session.catalog.desktopPage.matches(model.query) {
+                                SceneRow(
+                                    page: session.catalog.desktopPage, session: session, model: model, group: []
+                                )
+                                .id(Catalog.desktopID)
+                                if !sections.isEmpty { Divider().padding(.horizontal, 8).padding(.vertical, 4) }
+                            }
                             ForEach(sections, id: \.0) { group, pages in
                                 if !group.isEmpty || session.catalog.groups.count > 1 {
                                     let title = group.isEmpty ? text("未分组", "Ungrouped") : group
@@ -174,7 +187,7 @@ struct LeafPanel: View {
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(height: listHeight)
-                    .onChange(of: model.selection) { _, id in if let id { proxy.scrollTo(id) } }
+                    .onChange(of: model.selection, initial: true) { _, id in if let id { proxy.scrollTo(id) } }
                 }
             }
         }
@@ -184,8 +197,8 @@ struct LeafPanel: View {
         let groups = session.catalog.groups
         let groupCount = groups.count == 1 && groups.first == "" ? 0 : groups.count
         let count = session.catalog.pages.count
-        let height = 20 + count * (model.wide ? 58 : 51) + groupCount * 30
-        return CGFloat(min(height, model.wide ? 388 : 350))
+        let height = 86 + count * 51 + groupCount * 30
+        return min(CGFloat(height), max(120, min(394, model.availableHeight - 275)))
     }
 
     private func switchSelected() {
@@ -195,18 +208,27 @@ struct LeafPanel: View {
     @ViewBuilder private var footer: some View {
         HStack(spacing: 7) {
             if model.wide {
-                Keycap("↑↓")
-                Text(text("选择", "Navigate"))
+                if !model.firstUse {
+                    Keycap(model.query.isEmpty ? "← ↑ ↓ →" : "↑ ↓")
+                    Text(text("选择", "Navigate"))
+                }
                 Keycap("↵")
-                Text(text("切换", "Switch"))
+                Text(model.firstUse ? text("新建场景", "New scene") : text("切换", "Switch"))
                 Spacer()
                 Keycap("esc")
-                Text(text("关闭", "Close"))
+                Text(model.query.isEmpty ? text("关闭", "Close") : text("清除搜索", "Clear search"))
             } else {
+                Button {
+                    model.manage(.library)
+                } label: {
+                    Label(text("管理场景", "Manage"), systemImage: "sidebar.left")
+                }.buttonStyle(.plain)
+                Spacer()
                 if !session.catalog.parked.isEmpty {
                     Button {
-                        model.run {
-                            try session.showAll()
+                        guard model.canSwitch() else { model.close(); return }
+                        model.perform {
+                            try await session.showAll()
                             model.hint = text("已退出场景", "Left scene")
                         }
                     } label: {
@@ -222,45 +244,15 @@ struct LeafPanel: View {
         }.font(.system(size: 12)).foregroundStyle(.secondary)
     }
 
-    private var overwriteInitial: some View {
-        confirmation(
-            text(
-                "用当前桌面替换「\(session.catalog.current?.name ?? "")」的初始状态？",
-                "Replace the starting layout for \(session.catalog.current?.name ?? "") with this desktop?"),
-            action: text("设为初始状态", "Set starting layout"), destructive: false
-        ) {
-            model.perform {
-                try await session.saveInitial()
-                model.navigate(.scenes)
-                model.hint = text("初始状态已更新", "Starting layout updated")
-            }
-        }
-    }
-
-    private func deletePage(_ id: UUID) -> some View {
-        let name = session.catalog.pages.first { $0.id == id }?.name ?? ""
-        return confirmation(
-            text(
-                "删除「\(name)」保存的两份状态？已打开的窗口会保留。",
-                "Delete both saved layouts for \(name)? Open windows will stay open."),
-            action: text("删除", "Delete"), destructive: true
-        ) {
-            model.run {
-                try session.delete(id)
-                model.navigate(.scenes)
-            }
-        }
-    }
-
-    private func confirmation(_ message: String, action: String, destructive: Bool, apply: @escaping () -> Void)
-        -> some View
-    {
-        VStack(alignment: .leading, spacing: 20) {
-            Text(message).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+    private func confirmation(_ prompt: CenterPrompt) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(prompt.title).font(.headline).fixedSize(horizontal: false, vertical: true)
+            Text(prompt.explanation).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 16) {
                 Spacer()
                 Button(text("取消", "Cancel")) { model.back() }.buttonStyle(.plain)
-                Button(action, action: apply).buttonStyle(TonedButton(destructive: destructive))
+                Button(prompt.action) { model.confirm(prompt) }.buttonStyle(
+                    TonedButton(destructive: prompt.destructive))
             }
         }.padding(20)
     }
@@ -272,8 +264,8 @@ struct SceneRow: View {
     @ObservedObject var model: PanelModel
     let group: [Page]
     @State private var over = false
-    private var current: Bool { page.id == session.catalog.active }
-    private var selected: Bool { model.wide && model.selection == page.id }
+    private var current: Bool { page.id == session.catalog.currentID }
+    private var selected: Bool { model.selection == page.id }
 
     var body: some View {
         HStack(spacing: 7) {
@@ -296,30 +288,38 @@ struct SceneRow: View {
                     }
                     Spacer(minLength: 0)
                     AppStrip(windows: page.latest.windows).allowsHitTesting(false)
-                    if let digit = page.digit { Keycap("⌃⌥\(digit)") }
+                    if let digit = page.digit { Keycap("\(session.catalog.digitsPrefix)\(digit)") }
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
-            Menu {
-                Button(text("编辑场景", "Edit scene")) { model.navigate(.edit(page.id)) }
-                Button(text("上移", "Move up")) { model.run { try session.move(page.id, by: -1) } }
-                    .disabled(group.first?.id == page.id)
-                Button(text("下移", "Move down")) { model.run { try session.move(page.id, by: 1) } }
-                    .disabled(group.last?.id == page.id)
-                Divider()
-                Button(text("恢复初始状态", "Restore starting layout")) { model.activate(page.id, reset: true) }
-                if current { Button(text("设为初始状态…", "Set starting layout…")) { model.navigate(.saved) } }
-                Divider()
-                Button(text("删除场景…", "Delete scene…"), role: .destructive) { model.navigate(.remove(page.id)) }
-            } label: {
-                Image(systemName: "ellipsis").font(.body.weight(.medium)).foregroundStyle(.secondary)
-                    .frame(width: 24, height: 28).contentShape(Rectangle())
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel(text("更多操作", "More actions"))
+            }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            if page.id == Catalog.desktopID {
+                Color.clear.frame(width: 24, height: 1).accessibilityHidden(true)
+            } else {
+                Menu {
+                    Button(text("编辑场景", "Edit scene")) { model.manage(.edit(page.id)) }
+                    Button(text("上移", "Move up")) { model.run { try session.move(page.id, by: -1) } }
+                        .disabled(group.first?.id == page.id)
+                    Button(text("下移", "Move down")) { model.run { try session.move(page.id, by: 1) } }
+                        .disabled(group.last?.id == page.id)
+                    Divider()
+                    Button(text("恢复初始状态…", "Restore starting layout…")) { model.navigate(.confirm(.restore(page))) }
+                    if current {
+                        Button(text("设为初始状态…", "Set starting layout…")) { model.navigate(.confirm(.update(page))) }
+                    }
+                    Divider()
+                    Button(text("删除场景…", "Delete scene…"), role: .destructive) {
+                        model.navigate(.confirm(.delete(page)))
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").font(.body.weight(.medium)).foregroundStyle(.secondary)
+                        .frame(width: 24, height: 28).contentShape(Rectangle())
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel(text("更多操作", "More actions"))
+            }
         }.padding(.leading, 10).padding(.trailing, 8).frame(height: model.wide ? 56 : 49)
             .background(selected || over ? LeafPalette.subtle : .clear, in: RoundedRectangle(cornerRadius: 10))
             .overlay(
                 RoundedRectangle(cornerRadius: 10).strokeBorder(
-                    selected ? LeafPalette.stroke : .clear, lineWidth: 1)
+                    selected ? Color.accentColor : .clear, lineWidth: 1.5)
             )
             .onHover { over = $0 }
     }

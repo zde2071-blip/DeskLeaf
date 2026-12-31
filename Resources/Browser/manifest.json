@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "DeskLeaf · Tab sleep",
+  "version": "0.2.0",
+  "description": "Release verified background tabs in minimized DeskLeaf scenes only when you explicitly put a scene to sleep.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvtRI1R2+2Wbe+cMh4gw4J3FJ9h89Nfvtf6naEozYjpACIcQtyu/F2UfHynMBSyj4UYsbQhRvAgi1hqhygghnh55/HC4hUQlYfjStOxF+nIIP8p/9QwVyQ0oL2qVoBMKWR4Q4pPxSJYpILLAbYs3Fqt1cLcvAV2+ypb9TpPJPBJDLyrqiIJhw4JVYtQb8wWBDg9M2BkMDRmaXikBIT9iqFvXjA8z7galtVTRUk7K/4IV5N0LRuZsWm5Brpd9XuyEGkl1L5Q5NlQCdrvdeeT8BEo6bgwGUWWgdycgxCC6fEwzMRUTpXAcl9tH0+u8t5oC47W5CgI2/DmdRbX5s76O5YQIDAQAB",
+  "permissions": [
+    "tabs",
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "DeskLeaf · Reconnect to the Mac app"
+  },
+  "incognito": "not_allowed",
+  "minimum_chrome_version": "116"
+}

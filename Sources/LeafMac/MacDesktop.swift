@@ -103,8 +103,9 @@ package final class MacDesktop: DesktopDriver {
                 else {
                     throw LeafFailure(
                         text(
-                            "文件已移动或无法安全打开，原场景已保留。",
-                            "A file moved or cannot be reopened safely. Your scene stays visible."))
+                            "「\(url.lastPathComponent)」已移动或无法安全打开。请找回文件或编辑场景。原桌面仍可用。",
+                            "“\(url.lastPathComponent)” moved or can’t reopen safely. Locate the file or edit the scene. Your desktop stays visible."
+                        ))
                 }
             }
             let configuration = NSWorkspace.OpenConfiguration()
@@ -156,11 +157,13 @@ package final class MacDesktop: DesktopDriver {
             }
             attempted.formUnion(scan.windows.map(\.record.key))
         }
-        throw LeafFailure(
-            text(
-                "未能确认 \(record.name) 新打开的窗口，请检查后重试。原场景已保留。",
-                "Could not verify the new \(record.name) window. Check it and try again. The previous scene remains visible."
-            ))
+        throw UnverifiedOpen(
+            attempted,
+            message:
+                text(
+                    "未能确认 \(record.name) 新打开的窗口，请检查后重试。原场景已保留。",
+                    "Could not verify the new \(record.name) window. Check it and try again. The previous scene remains visible."
+                ))
     }
 
     private func valid(_ window: DesktopWindow) -> Bool {
@@ -186,9 +189,14 @@ package final class MacDesktop: DesktopDriver {
             if target.app == "com.apple.Safari", let scriptID = evidence[key]?.scriptID {
                 guard BrowserCapture.selectSafariTab(target.selected, id: scriptID) else { return false }
             } else if Destinations.chromium.contains(target.app) {
+                let selected =
+                    evidence[key]?.scriptID.map {
+                        BrowserCapture.selectChromiumTab(target.selected, id: $0, app: target.app)
+                    } ?? false
                 guard
-                    window.selectBrowserTab(
-                        index: target.selected, urls: target.pages, titles: evidence[key]?.titles)
+                    selected
+                        || window.selectBrowserTab(
+                            index: target.selected, urls: target.pages, titles: evidence[key]?.titles)
                 else { return false }
             }
         }
@@ -201,6 +209,38 @@ package final class MacDesktop: DesktopDriver {
     package func minimize(_ key: WindowID) -> Bool {
         guard let window = cache[key], valid(window), window.visible else { return false }
         return setWindowMinimized(window, true)
+    }
+
+    package func rest(_ candidates: [WindowRecord]) async throws -> Int {
+        try requireDesktop()
+        let linked = candidates.filter { BrowserConnection.installed($0.app) }
+        guard !linked.isEmpty else { return 0 }
+        let ids = Set(linked.map(\.key))
+        let apps = Set(linked.map(\.app))
+        var scan = SceneDesktop(targetBundles: apps, includeVisible: false)
+        guard scan.unreadable.isEmpty else { return 0 }
+        _ = BrowserCapture.enrich(&scan.windows, settings: Catalog())
+        let verified = scan.windows.compactMap { window -> WindowRecord? in
+            let current = window.record
+            guard ids.contains(current.key), window.minimized, !window.visible, valid(window),
+                let saved = candidates.first(where: { $0.key == current.key }),
+                current.app == saved.app, let sessionID = saved.browserSession, current.browserSession == sessionID,
+                current.pages == saved.pages, current.selected == saved.selected, current.canOpen
+            else { return nil }
+            return current
+        }
+        guard !verified.isEmpty else { return 0 }
+        return try await TabSleep.send(verified)
+    }
+
+    package func retired(_ keys: Set<WindowID>) -> Set<WindowID> {
+        guard !Self.background else { return [] }
+        let owners = Dictionary(grouping: NSWorkspace.shared.runningApplications, by: { $0.processIdentifier })
+        return keys.filter { key in
+            guard let owner = owners[key.pid]?.first else { return true }
+            guard let launch = owner.launchDate else { return false }
+            return owner.isTerminated || Int64(launch.timeIntervalSince1970 * 1000) != key.launch
+        }
     }
 
     package func recover(_ keys: Set<WindowID>) -> Set<WindowID> {

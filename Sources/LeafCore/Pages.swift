@@ -35,6 +35,23 @@ package struct WindowRecord: Codable, Equatable, Sendable {
     package var selected: Int
     package var profile: String?
     package var incomplete: Bool
+    package var tabTitles: [String]?
+    package var missingTabCount: Int?
+    package var separate: Bool?
+    package var tabOrder: [Int]?
+    package var browserSession: String?
+
+    package func tabTitle(_ index: Int) -> String {
+        guard pages.indices.contains(index) else { return "" }
+        if let titles = tabTitles, titles.indices.contains(index), !titles[index].isEmpty { return titles[index] }
+        return URL(string: pages[index])?.host ?? pages[index]
+    }
+
+    package var displayTitle: String {
+        if !title.isEmpty { return title }
+        if let document, let url = URL(string: document), url.isFileURL { return url.lastPathComponent }
+        return name
+    }
 
     package init(
         app: String, name: String, title: String, key: WindowID, display: String = "",
@@ -140,6 +157,28 @@ package struct Page: Codable, Identifiable, Equatable, Sendable {
     package var digit: Int?
     package var initial: Snapshot
     package var latest: Snapshot
+    package var initialCopies: [WindowID: WindowID]?
+    package var favorite: Bool?
+    package var lastUsed: Date?
+    package var omitted: Set<WindowID>?
+    package var sleeping: RestState?
+
+    package var isFavorite: Bool { favorite == true }
+    package var lastVisit: Date { lastUsed ?? latest.date }
+    package var tabCount: Int { latest.windows.reduce(0) { $0 + $1.pages.count } }
+
+    package func matches(_ query: String) -> Bool {
+        let key = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.isEmpty || name.localizedCaseInsensitiveContains(key) || group.localizedCaseInsensitiveContains(key)
+        {
+            return true
+        }
+        return latest.windows.contains { w in
+            w.name.localizedCaseInsensitiveContains(key) || w.title.localizedCaseInsensitiveContains(key)
+                || w.tabTitles?.contains { $0.localizedCaseInsensitiveContains(key) } == true
+                || w.pages.contains { (URL(string: $0)?.host ?? "").localizedCaseInsensitiveContains(key) }
+        }
+    }
 
     package init(
         id: UUID = UUID(), name: String, symbol: String = "leaf", group: String = "",
@@ -164,8 +203,51 @@ package struct Pin: Codable, Hashable, Sendable {
     }
 }
 
+package struct RestState: Codable, Equatable, Sendable {
+    package var releasedTabs: Int
+    package var offline: Bool
+    package var date: Date
+    package init(releasedTabs: Int = 0, offline: Bool, date: Date = Date()) {
+        self.releasedTabs = releasedTabs
+        self.offline = offline
+        self.date = date
+    }
+}
+
 package struct Catalog: Codable, Equatable, Sendable {
-    package var version = 1
+    package var version = 2
+    package var desktop: Snapshot?
+    package var recovering: Bool?
+    package var commandDigits: Bool?
+    package var tabBridge: Bool?
+    package var desktopOmissions: Set<WindowID>?
+
+    package var onDesktop: Bool { active == nil && recovering != true }
+    package var digitsPrefix: String { commandDigits == true ? "⌘" : "⌃⌥" }
+    package static let desktopID = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
+    package var currentID: UUID? { recovering == true ? nil : active ?? Self.desktopID }
+    package var desktopPage: Page {
+        Page(
+            id: Self.desktopID, name: text("普通桌面", "Desktop"), symbol: "macwindow", digit: 0,
+            initial: desktop ?? Snapshot([]))
+    }
+    package func owners(except id: UUID?) -> Set<WindowID> {
+        let groups =
+            pages.filter { $0.id != id }.map(\.latest) + (id == Self.desktopID ? [] : [desktop].compactMap { $0 })
+        return Set(groups.flatMap(\.windows).filter { $0.separate != true }.map(\.key))
+    }
+
+    package func excluded(from id: UUID?) -> Set<WindowID> {
+        if id == Self.desktopID { return desktopOmissions ?? [] }
+        return pages.first { $0.id == id }?.omitted ?? []
+    }
+
+    package var recent: [Page] {
+        pages.sorted {
+            $0.lastVisit == $1.lastVisit
+                ? $0.name.localizedStandardCompare($1.name) == .orderedAscending : $0.lastVisit > $1.lastVisit
+        }
+    }
     package var pages: [Page] = []
     package var active: UUID?
     package var pins: [Pin] = []
@@ -196,9 +278,29 @@ package struct Catalog: Codable, Equatable, Sendable {
         update(&pages[index])
     }
 
+    package mutating func upgrade() {
+        guard version == 1 else { return }
+        var claimed = Set<WindowID>()
+        let order =
+            pages.indices.filter { pages[$0].id == active } + pages.indices.filter { pages[$0].id != active }
+        for index in order {
+            for n in pages[index].latest.windows.indices {
+                let record = pages[index].latest.windows[n]
+                if !claimed.insert(record.key).inserted {
+                    pages[index].latest.windows[n].separate = true
+                    if let pos = pages[index].initial.windows.firstIndex(where: { $0.key == record.key }) {
+                        pages[index].initial.windows[pos].separate = true
+                    }
+                }
+            }
+        }
+        version = 2
+    }
+
     package func validate() throws {
         let error = LeafFailure(text("场景数据无效，原文件已保留。", "Invalid scene data. The original file was preserved."))
-        guard version == 1, Set(pages.map(\.id)).count == pages.count,
+        guard (1...2).contains(version), !pages.contains(where: { $0.id == Self.desktopID }),
+            Set(pages.map(\.id)).count == pages.count,
             active == nil || current != nil, pins.count == pinned.count, (0...2).contains(shortcut)
         else { throw error }
         var names = Set<String>()
@@ -219,17 +321,23 @@ package struct Catalog: Codable, Equatable, Sendable {
             if let digit = page.digit, !(1...9).contains(digit) || !hotkeys.insert(digit).inserted {
                 throw LeafFailure(text("该快捷键已被占用。", "That shortcut is already assigned."))
             }
-            for snap in [page.initial, page.latest] {
-                guard Set(snap.windows.map(\.key)).count == snap.windows.count else { throw error }
-                for w in snap.windows {
-                    guard !w.app.isEmpty, !w.name.isEmpty, w.key.pid > 0, w.key.number > 0,
-                        SceneGeometry.valid(w.frame), w.pages.count <= 128,
-                        w.pages.isEmpty || (w.isBrowser && w.pages.indices.contains(w.selected)),
-                        w.pages.allSatisfy({ Destinations.web($0) != nil }),
-                        w.profile.map(Destinations.validProfile) != false,
-                        w.document.map({ Destinations.document($0, app: w.app) != nil }) != false
-                    else { throw error }
-                }
+        }
+        for snap in pages.flatMap({ [$0.initial, $0.latest] }) + [desktop].compactMap({ $0 }) {
+            guard Set(snap.windows.map(\.key)).count == snap.windows.count else { throw error }
+            for w in snap.windows {
+                guard !w.app.isEmpty, !w.name.isEmpty, w.key.pid > 0, w.key.number > 0,
+                    SceneGeometry.valid(w.frame), w.pages.count <= 128,
+                    w.tabTitles.map({ $0.count == w.pages.count }) != false,
+                    w.tabOrder.map({
+                        $0.count == w.pages.count && Set($0).count == $0.count
+                            && $0.allSatisfy { (0..<128).contains($0) }
+                    }) != false,
+                    w.missingTabCount.map({ (0...128).contains($0) }) != false,
+                    w.pages.isEmpty || (w.isBrowser && w.pages.indices.contains(w.selected)),
+                    w.pages.allSatisfy({ Destinations.web($0) != nil }),
+                    w.profile.map(Destinations.validProfile) != false,
+                    w.document.map({ Destinations.document($0, app: w.app) != nil }) != false
+                else { throw error }
             }
         }
     }

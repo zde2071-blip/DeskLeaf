@@ -54,3 +54,48 @@ import Testing
             == newScreen)
     #expect(!SceneGeometry.valid([.nan, 0, 1, 1]))
 }
+
+@Test func browserEvidenceRequiresOneUncontestedWindowAndKeepsOriginalIndices() {
+    #expect(BrowserTabs.assignments([[16, 16], [64, 8]]) == [1: 0])
+    #expect(BrowserTabs.assignments([[8], [8]]) == [:])
+    #expect(BrowserTabs.assignments([[8, 2], [nil, 16]]) == [0: 0, 1: 1])
+    var record = WindowRecord(
+        app: "com.google.Chrome", name: "Chrome", title: "Guide",
+        key: .init(pid: 1, launch: 1, number: 3))
+    let tabs = BrowserTabs(
+        urls: ["chrome://settings/", "https://a.example", "about:blank", "https://b.example"],
+        titles: ["Settings", "Index", "Blank", "Guide"], selected: 3)
+    #expect(tabs.score(record: record, bounds: [], tabTitles: [], selected: nil) == nil)
+    tabs.apply(to: &record)
+    #expect(record.tabOrder == [1, 3])
+    #expect(record.tabTitles == ["Index", "Guide"])
+    #expect(record.selected == 1)
+    #expect(record.missingTabCount == 2)
+    #expect(!record.canOpen)
+    var selection = CaptureSelection(Snapshot([record]))
+    selection.select(record, false)
+    selection.select(record, tab: 0, true)
+    selection.select(record, tab: 1, true)
+    #expect(selection.records.first?.separate == true)
+    #expect(selection.records.first?.canOpen == true)
+}
+
+@Test func versionOneLibraryIsPreservedBeforeWritingVersionTwo() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try LibraryFile.secureDirectory(root)
+    let file = LibraryFile(folder: root)
+    let legacy = Data(
+        #"{"version":1,"pages":[{"id":"AE4E0403-A8CA-44C5-9E14-C440E5A63490","name":"Study","symbol":"book","group":"","initial":{"windows":[],"date":777},"latest":{"windows":[],"date":800}}],"pins":[],"parked":[],"captureTabs":true,"sessionFallback":false,"shortcut":1}"#
+            .utf8)
+    try legacy.write(to: file.url)
+    var state = try file.load()
+    #expect(try Data(contentsOf: file.url) == legacy)
+    #expect(state.version == 2)
+    #expect(state.pages.first?.initial.date.timeIntervalSinceReferenceDate == 777)
+    try file.save(state)
+    state.commandDigits = true
+    try file.save(state)
+    #expect(try Data(contentsOf: root.appendingPathComponent("library.v1.json")) == legacy)
+    #expect(try LibraryFile(folder: root).load() == state)
+}

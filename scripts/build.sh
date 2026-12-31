@@ -16,6 +16,8 @@ cp Resources/Info.plist "$contents/Info.plist"
 cp Resources/InfoPlist.zh-Hans.strings "$resources/zh-Hans.lproj/InfoPlist.strings"
 printf '"CFBundleDisplayName" = "DeskLeaf";\n' > "$resources/en.lproj/InfoPlist.strings"
 cp LICENSE NOTICE.md "$resources/"
+mkdir -p "$resources/Browser"
+cp Resources/Browser/{manifest.json,worker.js,tab-sleep.js} "$resources/Browser/"
 plutil -lint "$contents/Info.plist" "$resources/"*.lproj/InfoPlist.strings
 swift scripts/icon.swift "$staging/DeskLeaf.iconset"
 iconutil -c icns "$staging/DeskLeaf.iconset" -o "$resources/DeskLeaf.icns"
@@ -45,12 +47,7 @@ codesign --verify --deep --strict --verbose=2 "$app"
 "$contents/MacOS/DeskLeaf" --doctor
 "$contents/Helpers/deskleafctl" --help > /dev/null
 ditto -c -k --keepParent --norsrc --noextattr --noqtn "$app" "$staging/$name.zip"
-mkdir "$staging/Orca"
-cp Integrations/Orca/{main.mjs,orca-plugin.json,panel.tsx} "$staging/Orca/"
-cp LICENSE "$staging/Orca/"
-if [[ -f Integrations/Orca/README.md ]]; then cp Integrations/Orca/README.md "$staging/Orca/"; fi
-ditto -c -k --keepParent --norsrc --noextattr --noqtn "$staging/Orca" "$staging/DeskLeaf-$version-Orca.zip"
 if [[ -e dist/DeskLeaf.app ]]; then mv dist/DeskLeaf.app "$staging/previous.app"; fi
 mv "$app" "$staging/"*.zip dist/
-(cd dist && shasum -a 256 "$name.zip" "DeskLeaf-$version-Orca.zip" > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+(cd dist && shasum -a 256 "$name.zip" > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
 echo "Built $name in dist/ (ad hoc signature, no notarization)."

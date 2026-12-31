@@ -20,6 +20,33 @@ package struct BrowserTabs: Equatable {
         self.identifier = identifier
     }
 
+    package func apply(to record: inout WindowRecord) {
+        let valid = urls.indices.compactMap { i in Destinations.web(urls[i]).map { (i, $0) } }
+        let positions = valid.map(\.0)
+        record.pages = valid.map(\.1)
+        record.tabTitles = positions.map { titles.indices.contains($0) ? String(titles[$0].prefix(512)) : "" }
+        record.selected = positions.firstIndex(of: selected) ?? 0
+        record.incomplete = valid.count != urls.count || valid.isEmpty
+        record.missingTabCount = record.incomplete ? urls.count - valid.count : nil
+        record.tabOrder = record.incomplete ? positions : nil
+        record.profile = profile
+        record.browserSession = identifier
+    }
+
+    package static func assignments(_ scores: [[Int?]]) -> [Int: Int] {
+        var matches: [Int: Int] = [:]
+        for (index, row) in scores.enumerated() {
+            guard let best = row.compactMap({ $0 }).max(), let winner = row.firstIndex(of: best),
+                row.lastIndex(of: best) == winner
+            else { continue }
+            let competitor = scores.indices.contains { other in
+                other != index && scores[other].indices.contains(winner) && (scores[other][winner] ?? -1) >= best
+            }
+            if !competitor { matches[index] = winner }
+        }
+        return matches
+    }
+
     package var active: String? { urls.indices.contains(selected) ? Destinations.web(urls[selected]) : nil }
 
     private static func clean(_ title: String) -> String {
@@ -45,7 +72,8 @@ package struct BrowserTabs: Equatable {
             // Session files can lag real tab closures. Require the live strip and its selection.
             guard ordered, selected == self.selected, record.pages.isEmpty || sameActive else { return nil }
         }
-        guard sameID || sameBounds || ordered || sameActive || sameTitle else { return nil }
+        guard sameID || ordered || (sameBounds && (sameActive || sameTitle)) else { return nil }
+        if !tabTitles.isEmpty && !ordered && !sameID && !sameActive { return nil }
         if !record.pages.isEmpty && !sameActive { return nil }
         return (sameID ? 64 : 0) + (ordered ? 32 : 0) + (sameBounds ? 16 : 0) + (sameActive ? 8 : 0)
             + (sameTitle ? 4 : 0) + (selected == self.selected ? 2 : 0)

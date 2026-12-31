@@ -10,6 +10,7 @@ final class Hotkeys {
     private let trigger: (UUID?) -> Void
     private var configuration: [Int: UUID] = [:]
     private var picker = -1
+    private var useCommand = false
     private var failures: [String] = []
     static let labels = ["⌃⌥Space", "⌃⇧Space", "⌃⌥D"]
 
@@ -48,11 +49,14 @@ final class Hotkeys {
     }
 
     func refresh(_ state: Catalog) -> [String] {
-        let requested = Dictionary(
+        var requested = Dictionary(
             uniqueKeysWithValues: state.pages.compactMap { page in
                 page.digit.map { ($0, page.id) }
             })
-        guard picker != state.shortcut || requested != configuration else { return failures }
+        requested[0] = Catalog.desktopID
+        guard picker != state.shortcut || requested != configuration || useCommand != (state.commandDigits == true)
+        else { return failures }
+        useCommand = state.commandDigits == true
         registrations.forEach { UnregisterEventHotKey($0) }
         registrations.removeAll()
         assignments.removeAll()
@@ -67,14 +71,14 @@ final class Hotkeys {
             failures.append(Self.labels[picker])
         }
         let codes = [
-            kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
+            kVK_ANSI_0, kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
             kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9,
         ]
         for (digit, page) in requested {
-            if bind(codes[digit - 1], modifiers: modifiers, id: UInt32(digit)) {
-                assignments[UInt32(digit)] = page
+            if bind(codes[digit], modifiers: useCommand ? cmdKey : modifiers, id: UInt32(digit + 1)) {
+                assignments[UInt32(digit + 1)] = page
             } else {
-                failures.append("⌃⌥\(digit)")
+                failures.append("\(state.digitsPrefix)\(digit)")
             }
         }
         return failures

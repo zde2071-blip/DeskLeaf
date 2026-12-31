@@ -10,6 +10,9 @@ package enum WindowMatching {
     private static func equivalent(_ saved: WindowRecord, _ current: WindowRecord, exact: Bool) -> Bool {
         guard saved.app == current.app else { return false }
         if saved.isBrowser {
+            if exact, let id = saved.browserSession, let currentID = current.browserSession, id != currentID {
+                return false
+            }
             if let profile = saved.profile, let observed = current.profile, profile != observed { return false }
             if saved.pages.isEmpty || saved.incomplete || current.incomplete || current.pages.isEmpty {
                 guard exact else { return false }
@@ -23,7 +26,7 @@ package enum WindowMatching {
         if let url = saved.document {
             return current.document == url || (exact && current.document == nil && saved.title == current.title)
         }
-        return current.document == nil && (exact || (!saved.title.isEmpty && saved.title == current.title))
+        return exact && current.document == nil
     }
 
     package static func resolve(
@@ -34,7 +37,11 @@ package enum WindowMatching {
         var used = Set<WindowID>()
         for i in targets.indices {
             let record = targets[i]
-            guard let current = live.first(where: { $0.key == record.key }),
+            if record.separate == true {
+                result[i] = record.canOpen ? .open : .uncertain
+                continue
+            }
+            guard !reserved.contains(record.key), let current = live.first(where: { $0.key == record.key }),
                 equivalent(record, current, exact: true), !used.contains(current.key)
             else { continue }
             used.insert(current.key)
@@ -43,7 +50,8 @@ package enum WindowMatching {
         for i in targets.indices where result[i] == nil {
             let record = targets[i]
             let matches = live.filter {
-                !used.contains($0.key) && !reserved.contains($0.key) && equivalent(record, $0, exact: false)
+                $0.key != record.key && !used.contains($0.key) && !reserved.contains($0.key)
+                    && equivalent(record, $0, exact: false)
             }
             if matches.count == 1, let match = matches.first {
                 used.insert(match.key)

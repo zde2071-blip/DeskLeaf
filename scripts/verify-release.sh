@@ -8,11 +8,9 @@ stage="$(mktemp -d "$PWD/.build/verify.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 (cd dist && shasum -a 256 -c SHA256SUMS)
 ditto -x -k "dist/DeskLeaf-$version-macOS.zip" "$stage"
-ditto -x -k "dist/DeskLeaf-$version-Orca.zip" "$stage"
 app="$stage/DeskLeaf.app"
 codesign --verify --deep --strict "$app"
 test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
-test "$(plutil -extract version raw -o - "$stage/Orca/orca-plugin.json")" = "$version"
 for name in MacOS/DeskLeaf Helpers/deskleafctl; do
   file="$app/Contents/$name"
   xcrun lipo "$file" -verify_arch arm64 x86_64
@@ -29,8 +27,10 @@ if "$cli" status >/dev/null 2>&1; then
   echo "Expected a stopped instance." >&2
   exit 1
 fi
-node --check "$stage/Orca/main.mjs"
-for name in main.mjs panel.tsx orca-plugin.json; do
-  cmp "Integrations/Orca/$name" "$stage/Orca/$name"
+test "$(plutil -extract version raw -o - "$app/Contents/Resources/Browser/manifest.json")" = "$version"
+for name in manifest.json worker.js tab-sleep.js; do
+  cmp "Resources/Browser/$name" "$app/Contents/Resources/Browser/$name"
 done
-echo "Verified both extracted packages for $version."
+node --input-type=module --check < "$app/Contents/Resources/Browser/worker.js"
+node --input-type=module --check < "$app/Contents/Resources/Browser/tab-sleep.js"
+echo "Verified extracted app, CLI and browser resources for $version."

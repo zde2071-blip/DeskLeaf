@@ -23,6 +23,28 @@ struct Preferences: View {
                     ForEach(Hotkeys.labels.indices, id: \.self) { index in Text(Hotkeys.labels[index]).tag(index) }
                 }.labelsHidden().frame(width: 124)
             }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Label(text("数字直达", "Direct shortcuts"), systemImage: "number")
+                    Spacer()
+                    Picker(
+                        text("修饰键", "Modifiers"),
+                        selection: Binding(
+                            get: { session.catalog.commandDigits == true },
+                            set: { value in model.run { try session.update { $0.commandDigits = value } } }
+                        )
+                    ) {
+                        Text("⌃⌥ 0–9").tag(false)
+                        Text("⌘ 0–9").tag(true)
+                    }.labelsHidden().frame(width: 124)
+                }
+                Text(
+                    text(
+                        "0 回普通桌面。使用 ⌘ 数字会占用浏览器的同名快捷键。",
+                        "0 returns to Desktop. Command and a number can override browser shortcuts.")
+                )
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             Button {
                 model.navigate(.pins)
             } label: {
@@ -59,6 +81,7 @@ struct Preferences: View {
                 )
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if session.catalog.captureTabs { TabSleepPreferences(panel: model, session: session) }
             Divider()
             HStack {
                 Label(text("辅助功能", "Accessibility"), systemImage: "accessibility")

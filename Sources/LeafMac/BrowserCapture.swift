@@ -32,9 +32,14 @@ enum BrowserCapture {
                                 set chosen to \(selected)
                             on error
                                 set activeURL to URL of \(activeTab) of w
+                                set chosen to 0
                                 repeat with idx from 1 to count of addresses
-                                    if (item idx of addresses) is activeURL then set chosen to idx
+                                    if (item idx of addresses) is activeURL then
+                                        if chosen is not 0 then error "ambiguous active tab"
+                                        set chosen to idx
+                                    end if
                                 end repeat
+                                if chosen is 0 then error "no active tab"
                             end try
                             set end of results to {(id of w) as text, bounds of w, chosen, names, addresses}
                         end try
@@ -109,47 +114,58 @@ enum BrowserCapture {
                 }
                 continue
             }
-            var candidates = rows(for: app)
-            var fallback: [BrowserTabs]?
-            for i in group {
-                let window = windows[i]
-                let frame = window.frame
-                let bounds = [frame.minX, frame.minY, frame.maxX, frame.maxY].map { Double($0) }
-                let strip = Destinations.chromium.contains(app) ? browserTabStrip(window.element) : nil
-                let titles = strip?.complete == true ? strip?.titles ?? [] : []
-                func match(_ options: inout [BrowserTabs]) -> BrowserTabs? {
-                    let ranking = options.indices.compactMap { index -> (Int, Int)? in
-                        guard
-                            let score = options[index].score(
-                                record: window.record, bounds: bounds,
-                                tabTitles: titles, selected: strip?.selected)
-                        else { return nil }
-                        return (index, score)
-                    }.sorted { $0.1 > $1.1 }
-                    guard let first = ranking.first, !ranking.dropFirst().contains(where: { $0.1 == first.1 })
-                    else { return nil }
-                    return options.remove(at: first.0)
+            let candidates = rows(for: app)
+            let strips = group.map { i in
+                Destinations.chromium.contains(app) ? browserTabStrip(windows[i].element) : nil
+            }
+            let titles = strips.map { $0?.complete == true ? $0?.titles ?? [] : [] }
+            func match(_ options: [BrowserTabs]) -> [Int: Int] {
+                let scores = group.indices.map { offset in
+                    let window = windows[group[offset]]
+                    let frame = window.frame
+                    let bounds = [frame.minX, frame.minY, frame.maxX, frame.maxY].map { Double($0) }
+                    return options.map {
+                        $0.score(
+                            record: window.record, bounds: bounds, tabTitles: titles[offset],
+                            selected: strips[offset]?.selected)
+                    }
                 }
-                var matched = match(&candidates)
-                if matched == nil, settings.sessionFallback, !titles.isEmpty {
-                    if fallback == nil { fallback = sessionRows(app) }
-                    matched = match(&fallback!)
-                }
-                guard let row = matched else {
+                return BrowserTabs.assignments(scores)
+            }
+            let primary = match(candidates)
+            let fallback =
+                settings.sessionFallback && primary.count != group.count
+                    && titles.contains(where: { !$0.isEmpty }) ? sessionRows(app) : []
+            let secondary = fallback.isEmpty ? [:] : match(fallback)
+            for (offset, i) in group.enumerated() {
+                guard let row = primary[offset].map({ candidates[$0] }) ?? secondary[offset].map({ fallback[$0] })
+                else {
                     windows[i].record.pages = []
                     windows[i].record.incomplete = true
                     continue
                 }
-                let pages = row.urls.compactMap(Destinations.web)
-                windows[i].record.pages = pages
-                windows[i].record.selected = max(0, min(row.selected, pages.count - 1))
-                windows[i].record.incomplete = pages.count != row.urls.count || pages.isEmpty
-                windows[i].record.profile = row.profile
-                evidence[window.record.key] = TabEvidence(
-                    scriptID: row.identifier, titles: titles.count == row.urls.count ? titles : nil)
+                row.apply(to: &windows[i].record)
+                evidence[windows[i].record.key] = TabEvidence(
+                    scriptID: row.identifier, titles: titles[offset].count == row.urls.count ? titles[offset] : nil)
             }
         }
         return evidence
+    }
+
+    static func selectChromiumTab(_ index: Int, id: String, app: String) -> Bool {
+        guard Destinations.chromium.contains(app), let window = Int64(id), window > 0, (0..<128).contains(index)
+        else { return false }
+        let source = """
+            with timeout of 2 seconds
+                tell application id "\(app)"
+                    set active tab index of window id \(window) to \(index + 1)
+                    return active tab index of window id \(window)
+                end tell
+            end timeout
+            """
+        var error: NSDictionary?
+        let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
+        return error == nil && result?.int32Value == Int32(index + 1)
     }
 
     static func selectSafariTab(_ index: Int, id: String) -> Bool {
